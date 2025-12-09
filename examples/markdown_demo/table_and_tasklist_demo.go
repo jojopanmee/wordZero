@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zerx-lab/wordZero/pkg/markdown"
+	"github.com/jojopanmee/wordZero/pkg/markdown"
 )
 
 func main() {
@@ -38,7 +38,11 @@ func main() {
 
 这是一个[外部链接](https://github.com)的示例。
 
+<<<<<<< HEAD
 这是一个[WordZero项目链接](https://github.com/zerx-lab/wordZero)。
+=======
+这是一个[WordZero项目链接](https://github.com/jojopanmee/wordZero)。
+>>>>>>> 998ce8d (chore: rebrand module path to github.com/jojopanmee/wordZero)
 
 ## 3. 列表功能
 
@@ -119,7 +123,11 @@ package main
 
 import (
     "fmt"
+<<<<<<< HEAD
     "github.com/zerx-lab/wordZero/pkg/markdown"
+=======
+    "github.com/jojopanmee/wordZero/pkg/markdown"
+>>>>>>> 998ce8d (chore: rebrand module path to github.com/jojopanmee/wordZero)
 )
 
 func main() {
@@ -215,7 +223,11 @@ function convertMarkdown(content) {
 
 1. **第一步：环境准备**
    - 安装Go语言环境（版本 >= 1.19）
+<<<<<<< HEAD
    - 克隆项目：` + "`git clone https://github.com/zerx-lab/wordZero.git`" + `
+=======
+   - 克隆项目：` + "`git clone https://github.com/jojopanmee/wordZero.git`" + `
+>>>>>>> 998ce8d (chore: rebrand module path to github.com/jojopanmee/wordZero)
    - 下载依赖：` + "`go mod download`" + `
 
 2. **第二步：配置设置**

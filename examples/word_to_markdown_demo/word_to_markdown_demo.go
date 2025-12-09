@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zerx-lab/wordZero/pkg/markdown"
+	"github.com/jojopanmee/wordZero/pkg/markdown"
 )
 
 func main() {

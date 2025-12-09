@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zerx-lab/wordZero/pkg/markdown"
+	"github.com/jojopanmee/wordZero/pkg/markdown"
 )
 
 func main() {

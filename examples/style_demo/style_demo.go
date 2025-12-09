@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/zerx-lab/wordZero/pkg/document"
-	"github.com/zerx-lab/wordZero/pkg/style"
+	"github.com/jojopanmee/wordZero/pkg/document"
+	"github.com/jojopanmee/wordZero/pkg/style"
 )
 
 func main() {

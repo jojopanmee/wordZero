@@ -6,7 +6,7 @@ import (
 	"log"
 	"path/filepath"
 
-	"github.com/zerx-lab/wordZero/pkg/document"
+	"github.com/jojopanmee/wordZero/pkg/document"
 )
 
 func main() {

@@ -4,7 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	"github.com/zerx-lab/wordZero/pkg/document"
+	"github.com/jojopanmee/wordZero/pkg/document"
 )
 
 func DebugSettings() {
