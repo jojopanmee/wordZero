@@ -1,4 +1,4 @@
-module github.com/zerx-lab/wordZero
+module github.com/jojopanmee/wordZero
 
 go 1.19
 
