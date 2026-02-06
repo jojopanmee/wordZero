@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // 模板相关错误
@@ -1790,35 +1792,35 @@ func (te *TemplateEngine) applyRenderedContentToDocument(doc *Document, content 
 			Runs: []Run{},
 		}
 
-		// 如果行不为空，添加文本内容
-		if strings.TrimSpace(line) != "" {
-			run := Run{
-				Text: Text{Content: line},
-				Properties: &RunProperties{
-					FontFamily: &FontFamily{
-						ASCII:    "仿宋",
-						HAnsi:    "仿宋",
-						EastAsia: "仿宋",
+			// 如果行不为空，添加文本内容
+			if strings.TrimSpace(line) != "" {
+				run := Run{
+					Text: Text{Content: line, Space: te.spaceAttrForText(line)},
+					Properties: &RunProperties{
+						FontFamily: &FontFamily{
+							ASCII:    "仿宋",
+							HAnsi:    "仿宋",
+							EastAsia: "仿宋",
+						},
+						FontSize: &FontSize{Val: "24"}, // 12pt = 24 half-points
 					},
-					FontSize: &FontSize{Val: "24"}, // 12pt = 24 half-points
-				},
-			}
-			para.Runs = append(para.Runs, run)
-		} else {
-			// 空行也需要一个空的Run来保持段落结构
-			run := Run{
-				Text: Text{Content: ""},
-				Properties: &RunProperties{
-					FontFamily: &FontFamily{
-						ASCII:    "仿宋",
-						HAnsi:    "仿宋",
-						EastAsia: "仿宋",
+				}
+				para.Runs = append(para.Runs, run)
+			} else {
+				// 空行也需要一个空的Run来保持段落结构
+				run := Run{
+					Text: Text{Content: ""},
+					Properties: &RunProperties{
+						FontFamily: &FontFamily{
+							ASCII:    "仿宋",
+							HAnsi:    "仿宋",
+							EastAsia: "仿宋",
+						},
+						FontSize: &FontSize{Val: "24"},
 					},
-					FontSize: &FontSize{Val: "24"},
-				},
+				}
+				para.Runs = append(para.Runs, run)
 			}
-			para.Runs = append(para.Runs, run)
-		}
 
 		// 将段落添加到文档
 		doc.Body.Elements = append(doc.Body.Elements, para)
@@ -2045,59 +2047,58 @@ func (te *TemplateEngine) processDocumentLevelLoops(doc *Document, data *Templat
 				}
 			}
 
-				if loopEndIndex >= 0 {
-					// 处理循环
-					if listData, exists := data.Lists[listVarName]; exists {
-						// 为每个数据项生成元素
-						for _, item := range listData {
-							if itemMap, ok := item.(map[string]interface{}); ok {
-								// 复制模板元素并替换变量
-								for _, templateElement := range templateElements {
-									if templatePara, ok := templateElement.(*Paragraph); ok {
-										newPara := te.cloneParagraph(templatePara)
+			if loopEndIndex >= 0 {
+				// 处理循环
+				if listData, exists := data.Lists[listVarName]; exists {
+					// 为每个数据项生成元素
+					for _, item := range listData {
+						if itemMap, ok := item.(map[string]interface{}); ok {
+							// 复制模板元素并替换变量
+							for _, templateElement := range templateElements {
+								if templatePara, ok := templateElement.(*Paragraph); ok {
+									newPara := te.cloneParagraph(templatePara)
 
-										// 处理段落文本
-										fullText := ""
-										for _, run := range newPara.Runs {
-											fullText += run.Text.Content
+									// 处理段落文本
+									fullText := ""
+									for _, run := range newPara.Runs {
+										fullText += run.Text.Content
+									}
+
+									// 移除循环标记
+									content := fullText
+									content = regexp.MustCompile(`\{\{#each\s+\w+\}\}`).ReplaceAllString(content, "")
+									content = regexp.MustCompile(`\{\{/each\}\}`).ReplaceAllString(content, "")
+
+									// 替换变量
+									for key, value := range itemMap {
+										placeholder := fmt.Sprintf("{{%s}}", key)
+										content = strings.ReplaceAll(content, placeholder, te.interfaceToString(value))
+									}
+
+									// 如果内容不为空，创建新段落
+									if strings.TrimSpace(content) != "" {
+										// 保留原始段落的样式，不强制设置粗体 (Fix for Issue #88)
+										if len(newPara.Runs) > 0 {
+											// 保留原始Run的属性
+											te.setRunText(&newPara.Runs[0], content)
+											newPara.Runs = newPara.Runs[:1]
+										} else {
+											// 如果没有原始Run，创建一个不带样式的新Run
+											newPara.Runs = []Run{{
+												Text: Text{Content: content, Space: te.spaceAttrForText(content)},
+											}}
 										}
-
-										// 移除循环标记
-										content := fullText
-										content = regexp.MustCompile(`\{\{#each\s+\w+\}\}`).ReplaceAllString(content, "")
-										content = regexp.MustCompile(`\{\{/each\}\}`).ReplaceAllString(content, "")
-
-										// 替换变量
-										for key, value := range itemMap {
-											placeholder := fmt.Sprintf("{{%s}}", key)
-											content = strings.ReplaceAll(content, placeholder, te.interfaceToString(value))
-										}
-
-										// 如果内容不为空，创建新段落
-										if strings.TrimSpace(content) != "" {
-											// 保留原始段落的样式，不强制设置粗体 (Fix for Issue #88)
-											if len(newPara.Runs) > 0 {
-												// 保留原始Run的属性
-												newPara.Runs[0].Text.Content = content
-												newPara.Runs = newPara.Runs[:1]
-											} else {
-												// 如果没有原始Run，创建一个不带样式的新Run
-												newPara.Runs = []Run{{
-													Text: Text{Content: content},
-												}}
-											}
-											newElements = append(newElements, newPara)
-										}
+										newElements = append(newElements, newPara)
 									}
 								}
 							}
 						}
 					}
-
-					// 跳过循环模板元素
-					i = loopEndIndex + 1
-					continue
 				}
+
+				// 跳过循环模板元素
+				i = loopEndIndex + 1
+				continue
 			}
 		}
 
@@ -2118,6 +2119,25 @@ func (te *TemplateEngine) getParagraphText(para *Paragraph) string {
 		builder.WriteString(run.Text.Content)
 	}
 	return builder.String()
+}
+
+func (te *TemplateEngine) spaceAttrForText(content string) string {
+	if content == "" {
+		return ""
+	}
+
+	first, _ := utf8.DecodeRuneInString(content)
+	last, _ := utf8.DecodeLastRuneInString(content)
+	if unicode.IsSpace(first) || unicode.IsSpace(last) {
+		return "preserve"
+	}
+
+	return ""
+}
+
+func (te *TemplateEngine) setRunText(run *Run, content string) {
+	run.Text.Content = content
+	run.Text.Space = te.spaceAttrForText(content)
 }
 
 func (te *TemplateEngine) elementContainsLoopMarker(element interface{}, marker string) bool {
@@ -2159,7 +2179,7 @@ func (te *TemplateEngine) removeLoopMarkersFromElement(element interface{}) {
 			text := elem.Runs[i].Text.Content
 			text = loopStartPattern.ReplaceAllString(text, "")
 			text = strings.ReplaceAll(text, "{{/each}}", "")
-			elem.Runs[i].Text.Content = text
+			te.setRunText(&elem.Runs[i], text)
 		}
 	case *Table:
 		for ri := range elem.Rows {
@@ -2382,7 +2402,7 @@ func (te *TemplateEngine) replaceVariablesSequentially(originalRunInfos []struct
 			varRun := te.findRunForPosition(originalRunInfos, varStart)
 			if varRun != nil {
 				newRun := te.cloneRun(varRun)
-				newRun.Text.Content = replacementText
+					te.setRunText(&newRun, replacementText)
 				newRuns = append(newRuns, newRun)
 				hasChanges = true
 			}
@@ -2392,7 +2412,7 @@ func (te *TemplateEngine) replaceVariablesSequentially(originalRunInfos []struct
 			varRun := te.findRunForPosition(originalRunInfos, varStart)
 			if varRun != nil {
 				newRun := te.cloneRun(varRun)
-				newRun.Text.Content = varText
+					te.setRunText(&newRun, varText)
 				newRuns = append(newRuns, newRun)
 			}
 		}
@@ -2465,14 +2485,14 @@ func (te *TemplateEngine) rebuildRunsWithProcessedText(templateRuns []Run, proce
 		}
 
 		newRun := te.cloneRun(&run)
-		newRun.Text.Content = string(remaining[:take])
+			te.setRunText(&newRun, string(remaining[:take]))
 		rebuilt = append(rebuilt, newRun)
 		remaining = remaining[take:]
 	}
 
 	if len(remaining) > 0 {
 		lastRun := te.cloneRun(&templateRuns[len(templateRuns)-1])
-		lastRun.Text.Content = string(remaining)
+		te.setRunText(&lastRun, string(remaining))
 		rebuilt = append(rebuilt, lastRun)
 		remaining = nil
 	}
@@ -2508,13 +2528,13 @@ func (te *TemplateEngine) processConditionals(originalRunInfos []struct {
 	// 有条件语句被处理，简化处理
 	if len(originalRunInfos) == 1 {
 		newRun := te.cloneRun(originalRunInfos[0].run)
-		newRun.Text.Content = processedText
+		te.setRunText(&newRun, processedText)
 		return []Run{newRun}, true
 	}
 
 	// 多个Run的情况，使用第一个Run的样式
 	newRun := te.cloneRun(originalRunInfos[0].run)
-	newRun.Text.Content = processedText
+	te.setRunText(&newRun, processedText)
 	return []Run{newRun}, true
 }
 
@@ -2540,7 +2560,7 @@ func (te *TemplateEngine) extractRunsForSegment(originalRunInfos []struct {
 
 				// 确保索引在有效范围内
 				if relativeStart >= 0 && relativeEnd <= len(segmentText) && relativeStart < relativeEnd {
-					newRun.Text.Content = segmentText[relativeStart:relativeEnd]
+						te.setRunText(&newRun, segmentText[relativeStart:relativeEnd])
 				}
 				if newRun.Text.Content != "" || len(newRun.Tabs) > 0 || newRun.Break != nil {
 					runs = append(runs, newRun)
@@ -2744,8 +2764,8 @@ func (te *TemplateEngine) renderTableTemplate(table *Table, data *TemplateData) 
 					// 处理条件语句
 					content = te.renderLoopConditionals(content, itemMap)
 
-					// 重建Run结构，更好地保持样式继承
-					if len(originalRuns) > 0 {
+						// 重建Run结构，更好地保持样式继承
+						if len(originalRuns) > 0 {
 						// 寻找第一个有实际内容或样式的Run作为样式模板
 						var templateRun *Run
 						for k := range originalRuns {
@@ -2755,51 +2775,51 @@ func (te *TemplateEngine) renderTableTemplate(table *Table, data *TemplateData) 
 							}
 						}
 
-						if templateRun != nil {
-							newRun := te.cloneRun(templateRun)
-							newRun.Text.Content = content
-							newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
-						} else {
-							// 使用第一个Run但确保基本样式
-							newRun := te.cloneRun(&originalRuns[0])
-							newRun.Text.Content = content
-							// 确保基本的字体设置
-							if newRun.Properties == nil {
-								newRun.Properties = &RunProperties{}
+							if templateRun != nil {
+								newRun := te.cloneRun(templateRun)
+								te.setRunText(&newRun, content)
+								newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
+							} else {
+								// 使用第一个Run但确保基本样式
+								newRun := te.cloneRun(&originalRuns[0])
+								te.setRunText(&newRun, content)
+								// 确保基本的字体设置
+								if newRun.Properties == nil {
+									newRun.Properties = &RunProperties{}
+								}
+								if newRun.Properties.FontFamily == nil {
+									newRun.Properties.FontFamily = &FontFamily{
+										ASCII:    "仿宋",
+										HAnsi:    "仿宋",
+										EastAsia: "仿宋",
+									}
+								}
+								newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
 							}
-							if newRun.Properties.FontFamily == nil {
-								newRun.Properties.FontFamily = &FontFamily{
-									ASCII:    "仿宋",
-									HAnsi:    "仿宋",
-									EastAsia: "仿宋",
+						} else {
+							// 如果没有原始Run，创建新的但尝试继承段落样式
+							newRun := Run{
+								Text: Text{Content: content, Space: te.spaceAttrForText(content)},
+								Properties: &RunProperties{
+									FontFamily: &FontFamily{
+										ASCII:    "仿宋",
+										HAnsi:    "仿宋",
+										EastAsia: "仿宋",
+									},
+									Bold: &Bold{},
+								},
+							}
+
+							// 如果段落有默认的Run属性，尝试继承
+							if len(templateRow.Cells) > i && len(templateRow.Cells[i].Paragraphs) > j {
+								templatePara := &templateRow.Cells[i].Paragraphs[j]
+								if len(templatePara.Runs) > 0 && templatePara.Runs[0].Properties != nil {
+									newRun.Properties = te.cloneRunProperties(templatePara.Runs[0].Properties)
 								}
 							}
+
 							newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
 						}
-					} else {
-						// 如果没有原始Run，创建新的但尝试继承段落样式
-						newRun := Run{
-							Text: Text{Content: content},
-							Properties: &RunProperties{
-								FontFamily: &FontFamily{
-									ASCII:    "仿宋",
-									HAnsi:    "仿宋",
-									EastAsia: "仿宋",
-								},
-								Bold: &Bold{},
-							},
-						}
-
-						// 如果段落有默认的Run属性，尝试继承
-						if len(templateRow.Cells) > i && len(templateRow.Cells[i].Paragraphs) > j {
-							templatePara := &templateRow.Cells[i].Paragraphs[j]
-							if len(templatePara.Runs) > 0 && templatePara.Runs[0].Properties != nil {
-								newRun.Properties = te.cloneRunProperties(templatePara.Runs[0].Properties)
-							}
-						}
-
-						newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
-					}
 				}
 
 				// 处理嵌套表格中的变量替换
@@ -3156,12 +3176,12 @@ func (te *TemplateEngine) createTextParagraph(text string, originalPara *Paragra
 
 	// 设置文本内容，保持原有样式
 	if len(newPara.Runs) > 0 {
-		newPara.Runs[0].Text.Content = text
+		te.setRunText(&newPara.Runs[0], text)
 		newPara.Runs = newPara.Runs[:1] // 只保留第一个run
 	} else {
 		// 如果原段落没有runs，创建一个默认的
 		newPara.Runs = []Run{{
-			Text: Text{Content: text},
+			Text: Text{Content: text, Space: te.spaceAttrForText(text)},
 		}}
 	}
 
