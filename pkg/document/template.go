@@ -742,6 +742,11 @@ func (te *TemplateEngine) ValidateTemplate(template *Template) error {
 		return WrapErrorWithContext("validate_template", err, template.Name)
 	}
 
+	// 检查section语句配对
+	if err := te.validateSectionStatements(content); err != nil {
+		return WrapErrorWithContext("validate_template", err, template.Name)
+	}
+
 	return nil
 }
 
@@ -788,6 +793,18 @@ func (te *TemplateEngine) validateEachStatements(content string) error {
 
 	if eachCount != endeachCount {
 		return NewValidationError("each_statements", content, "mismatched each/endeach statements")
+	}
+
+	return nil
+}
+
+// validateSectionStatements 验证section语句配对
+func (te *TemplateEngine) validateSectionStatements(content string) error {
+	sectionStartCount := len(regexp.MustCompile(`\{\{#section\s+[^\s\}]+\}\}`).FindAllString(content, -1))
+	sectionEndCount := len(regexp.MustCompile(`\{\{/section(?:\s+[^\s\}]+)?\}\}`).FindAllString(content, -1))
+
+	if sectionStartCount != sectionEndCount {
+		return NewValidationError("section_statements", content, "mismatched section start/end statements")
 	}
 
 	return nil
@@ -1792,35 +1809,35 @@ func (te *TemplateEngine) applyRenderedContentToDocument(doc *Document, content 
 			Runs: []Run{},
 		}
 
-			// 如果行不为空，添加文本内容
-			if strings.TrimSpace(line) != "" {
-				run := Run{
-					Text: Text{Content: line, Space: te.spaceAttrForText(line)},
-					Properties: &RunProperties{
-						FontFamily: &FontFamily{
-							ASCII:    "仿宋",
-							HAnsi:    "仿宋",
-							EastAsia: "仿宋",
-						},
-						FontSize: &FontSize{Val: "24"}, // 12pt = 24 half-points
+		// 如果行不为空，添加文本内容
+		if strings.TrimSpace(line) != "" {
+			run := Run{
+				Text: Text{Content: line, Space: te.spaceAttrForText(line)},
+				Properties: &RunProperties{
+					FontFamily: &FontFamily{
+						ASCII:    "仿宋",
+						HAnsi:    "仿宋",
+						EastAsia: "仿宋",
 					},
-				}
-				para.Runs = append(para.Runs, run)
-			} else {
-				// 空行也需要一个空的Run来保持段落结构
-				run := Run{
-					Text: Text{Content: ""},
-					Properties: &RunProperties{
-						FontFamily: &FontFamily{
-							ASCII:    "仿宋",
-							HAnsi:    "仿宋",
-							EastAsia: "仿宋",
-						},
-						FontSize: &FontSize{Val: "24"},
-					},
-				}
-				para.Runs = append(para.Runs, run)
+					FontSize: &FontSize{Val: "24"}, // 12pt = 24 half-points
+				},
 			}
+			para.Runs = append(para.Runs, run)
+		} else {
+			// 空行也需要一个空的Run来保持段落结构
+			run := Run{
+				Text: Text{Content: ""},
+				Properties: &RunProperties{
+					FontFamily: &FontFamily{
+						ASCII:    "仿宋",
+						HAnsi:    "仿宋",
+						EastAsia: "仿宋",
+					},
+					FontSize: &FontSize{Val: "24"},
+				},
+			}
+			para.Runs = append(para.Runs, run)
+		}
 
 		// 将段落添加到文档
 		doc.Body.Elements = append(doc.Body.Elements, para)
@@ -1859,6 +1876,11 @@ func (te *TemplateEngine) RenderTemplateToDocument(templateName string, data *Te
 
 // replaceVariablesInDocument 在文档结构中直接替换变量
 func (te *TemplateEngine) replaceVariablesInDocument(doc *Document, data *TemplateData) error {
+	// 先处理文档级别的section块（可删除任意混合内容块）
+	if err := te.processDocumentSections(doc, data.Conditions); err != nil {
+		return err
+	}
+
 	// 首先处理文档级别的循环（跨段落）
 	err := te.processDocumentLevelLoops(doc, data)
 	if err != nil {
@@ -2018,6 +2040,8 @@ func (te *TemplateEngine) escapeXMLContent(s string) string {
 
 // processDocumentLevelLoops 处理文档级别的循环（跨段落）
 var loopStartPattern = regexp.MustCompile(`\{\{#each\s+\w+\}\}`)
+var sectionStartPattern = regexp.MustCompile(`\{\{#section\s+([^\s\}]+)\}\}`)
+var sectionEndPattern = regexp.MustCompile(`\{\{/section(?:\s+([^\s\}]+))?\}\}`)
 
 func (te *TemplateEngine) processDocumentLevelLoops(doc *Document, data *TemplateData) error {
 	elements := doc.Body.Elements
@@ -2108,6 +2132,135 @@ func (te *TemplateEngine) processDocumentLevelLoops(doc *Document, data *Templat
 
 	doc.Body.Elements = newElements
 	return nil
+}
+
+// processDocumentSections 处理文档级别section块：
+// {{#section key}} ... {{/section}} / {{/section key}}
+// 条件为false时删除整块；为true时仅移除标记段落并保留内容。
+func (te *TemplateEngine) processDocumentSections(doc *Document, conditions map[string]bool) error {
+	if doc == nil || doc.Body == nil || len(doc.Body.Elements) == 0 {
+		return nil
+	}
+
+	processed, err := te.processSectionRange(doc.Body.Elements, conditions)
+	if err != nil {
+		return err
+	}
+
+	doc.Body.Elements = processed
+	return nil
+}
+
+func (te *TemplateEngine) processSectionRange(elements []interface{}, conditions map[string]bool) ([]interface{}, error) {
+	result := make([]interface{}, 0, len(elements))
+
+	for i := 0; i < len(elements); i++ {
+		if startName, ok := te.sectionStartName(elements[i]); ok {
+			endIdx, err := te.findMatchingSectionEnd(elements, i, startName)
+			if err != nil {
+				return nil, err
+			}
+
+			innerProcessed, err := te.processSectionRange(elements[i+1:endIdx], conditions)
+			if err != nil {
+				return nil, err
+			}
+
+			if conditions[startName] {
+				result = append(result, innerProcessed...)
+			}
+
+			i = endIdx
+			continue
+		}
+
+		if endName, ok := te.sectionEndName(elements[i]); ok {
+			return nil, NewValidationError(
+				"section_statements",
+				endName,
+				"unexpected section end tag without matching start tag",
+			)
+		}
+
+		result = append(result, elements[i])
+	}
+
+	return result, nil
+}
+
+func (te *TemplateEngine) findMatchingSectionEnd(elements []interface{}, startIdx int, startName string) (int, error) {
+	stack := []string{startName}
+
+	for j := startIdx + 1; j < len(elements); j++ {
+		if nestedStartName, ok := te.sectionStartName(elements[j]); ok {
+			stack = append(stack, nestedStartName)
+			continue
+		}
+
+		if endName, ok := te.sectionEndName(elements[j]); ok {
+			if len(stack) == 0 {
+				return -1, NewValidationError(
+					"section_statements",
+					endName,
+					"unexpected section end tag",
+				)
+			}
+
+			top := stack[len(stack)-1]
+			if endName != "" && endName != top {
+				return -1, NewValidationError(
+					"section_statements",
+					endName,
+					fmt.Sprintf("section end tag '%s' does not match open section '%s'", endName, top),
+				)
+			}
+
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return j, nil
+			}
+		}
+	}
+
+	return -1, NewValidationError(
+		"section_statements",
+		startName,
+		fmt.Sprintf("missing closing section tag for '%s'", startName),
+	)
+}
+
+func (te *TemplateEngine) sectionStartName(element interface{}) (string, bool) {
+	para, ok := element.(*Paragraph)
+	if !ok {
+		return "", false
+	}
+
+	fullText := te.getParagraphText(para)
+	matches := sectionStartPattern.FindStringSubmatch(fullText)
+	if len(matches) < 2 {
+		return "", false
+	}
+
+	return matches[1], true
+}
+
+func (te *TemplateEngine) sectionEndName(element interface{}) (string, bool) {
+	para, ok := element.(*Paragraph)
+	if !ok {
+		return "", false
+	}
+
+	fullText := te.getParagraphText(para)
+	matches := sectionEndPattern.FindStringSubmatch(fullText)
+	if len(matches) == 0 {
+		return "", false
+	}
+
+	if len(matches) > 1 {
+		return matches[1], true
+	}
+
+	return "", true
 }
 
 func (te *TemplateEngine) getParagraphText(para *Paragraph) string {
@@ -2402,7 +2555,7 @@ func (te *TemplateEngine) replaceVariablesSequentially(originalRunInfos []struct
 			varRun := te.findRunForPosition(originalRunInfos, varStart)
 			if varRun != nil {
 				newRun := te.cloneRun(varRun)
-					te.setRunText(&newRun, replacementText)
+				te.setRunText(&newRun, replacementText)
 				newRuns = append(newRuns, newRun)
 				hasChanges = true
 			}
@@ -2412,7 +2565,7 @@ func (te *TemplateEngine) replaceVariablesSequentially(originalRunInfos []struct
 			varRun := te.findRunForPosition(originalRunInfos, varStart)
 			if varRun != nil {
 				newRun := te.cloneRun(varRun)
-					te.setRunText(&newRun, varText)
+				te.setRunText(&newRun, varText)
 				newRuns = append(newRuns, newRun)
 			}
 		}
@@ -2485,7 +2638,7 @@ func (te *TemplateEngine) rebuildRunsWithProcessedText(templateRuns []Run, proce
 		}
 
 		newRun := te.cloneRun(&run)
-			te.setRunText(&newRun, string(remaining[:take]))
+		te.setRunText(&newRun, string(remaining[:take]))
 		rebuilt = append(rebuilt, newRun)
 		remaining = remaining[take:]
 	}
@@ -2560,7 +2713,7 @@ func (te *TemplateEngine) extractRunsForSegment(originalRunInfos []struct {
 
 				// 确保索引在有效范围内
 				if relativeStart >= 0 && relativeEnd <= len(segmentText) && relativeStart < relativeEnd {
-						te.setRunText(&newRun, segmentText[relativeStart:relativeEnd])
+					te.setRunText(&newRun, segmentText[relativeStart:relativeEnd])
 				}
 				if newRun.Text.Content != "" || len(newRun.Tabs) > 0 || newRun.Break != nil {
 					runs = append(runs, newRun)
@@ -2764,8 +2917,8 @@ func (te *TemplateEngine) renderTableTemplate(table *Table, data *TemplateData) 
 					// 处理条件语句
 					content = te.renderLoopConditionals(content, itemMap)
 
-						// 重建Run结构，更好地保持样式继承
-						if len(originalRuns) > 0 {
+					// 重建Run结构，更好地保持样式继承
+					if len(originalRuns) > 0 {
 						// 寻找第一个有实际内容或样式的Run作为样式模板
 						var templateRun *Run
 						for k := range originalRuns {
@@ -2775,51 +2928,51 @@ func (te *TemplateEngine) renderTableTemplate(table *Table, data *TemplateData) 
 							}
 						}
 
-							if templateRun != nil {
-								newRun := te.cloneRun(templateRun)
-								te.setRunText(&newRun, content)
-								newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
-							} else {
-								// 使用第一个Run但确保基本样式
-								newRun := te.cloneRun(&originalRuns[0])
-								te.setRunText(&newRun, content)
-								// 确保基本的字体设置
-								if newRun.Properties == nil {
-									newRun.Properties = &RunProperties{}
-								}
-								if newRun.Properties.FontFamily == nil {
-									newRun.Properties.FontFamily = &FontFamily{
-										ASCII:    "仿宋",
-										HAnsi:    "仿宋",
-										EastAsia: "仿宋",
-									}
-								}
-								newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
-							}
+						if templateRun != nil {
+							newRun := te.cloneRun(templateRun)
+							te.setRunText(&newRun, content)
+							newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
 						} else {
-							// 如果没有原始Run，创建新的但尝试继承段落样式
-							newRun := Run{
-								Text: Text{Content: content, Space: te.spaceAttrForText(content)},
-								Properties: &RunProperties{
-									FontFamily: &FontFamily{
-										ASCII:    "仿宋",
-										HAnsi:    "仿宋",
-										EastAsia: "仿宋",
-									},
-									Bold: &Bold{},
-								},
+							// 使用第一个Run但确保基本样式
+							newRun := te.cloneRun(&originalRuns[0])
+							te.setRunText(&newRun, content)
+							// 确保基本的字体设置
+							if newRun.Properties == nil {
+								newRun.Properties = &RunProperties{}
 							}
-
-							// 如果段落有默认的Run属性，尝试继承
-							if len(templateRow.Cells) > i && len(templateRow.Cells[i].Paragraphs) > j {
-								templatePara := &templateRow.Cells[i].Paragraphs[j]
-								if len(templatePara.Runs) > 0 && templatePara.Runs[0].Properties != nil {
-									newRun.Properties = te.cloneRunProperties(templatePara.Runs[0].Properties)
+							if newRun.Properties.FontFamily == nil {
+								newRun.Properties.FontFamily = &FontFamily{
+									ASCII:    "仿宋",
+									HAnsi:    "仿宋",
+									EastAsia: "仿宋",
 								}
 							}
-
 							newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
 						}
+					} else {
+						// 如果没有原始Run，创建新的但尝试继承段落样式
+						newRun := Run{
+							Text: Text{Content: content, Space: te.spaceAttrForText(content)},
+							Properties: &RunProperties{
+								FontFamily: &FontFamily{
+									ASCII:    "仿宋",
+									HAnsi:    "仿宋",
+									EastAsia: "仿宋",
+								},
+								Bold: &Bold{},
+							},
+						}
+
+						// 如果段落有默认的Run属性，尝试继承
+						if len(templateRow.Cells) > i && len(templateRow.Cells[i].Paragraphs) > j {
+							templatePara := &templateRow.Cells[i].Paragraphs[j]
+							if len(templatePara.Runs) > 0 && templatePara.Runs[0].Properties != nil {
+								newRun.Properties = te.cloneRunProperties(templatePara.Runs[0].Properties)
+							}
+						}
+
+						newRow.Cells[i].Paragraphs[j].Runs = []Run{newRun}
+					}
 				}
 
 				// 处理嵌套表格中的变量替换

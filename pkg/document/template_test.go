@@ -661,6 +661,142 @@ func TestImagePlaceholder(t *testing.T) {
 	})
 }
 
+func TestTemplateSectionBlocksInDocument(t *testing.T) {
+	engine := NewTemplateEngine()
+
+	buildTemplateDoc := func() *Document {
+		doc := New()
+		doc.AddParagraph("Before section")
+		doc.AddParagraph("{{#section is_multiphase}}")
+		doc.AddParagraph("Inside section: {{phaseTitle}}")
+		tbl, err := doc.AddTable(&TableConfig{Rows: 2, Cols: 1})
+		if err != nil {
+			t.Fatalf("failed to add table: %v", err)
+		}
+		if err := tbl.SetCellText(0, 0, "Header"); err != nil {
+			t.Fatalf("failed to set table header: %v", err)
+		}
+		if err := tbl.SetCellText(1, 0, "{{phaseItem}}"); err != nil {
+			t.Fatalf("failed to set table body: %v", err)
+		}
+		doc.AddParagraph("{{/section}}")
+		doc.AddParagraph("After section")
+		return doc
+	}
+
+	collectRenderedText := func(doc *Document) string {
+		var b strings.Builder
+		for _, el := range doc.Body.Elements {
+			switch e := el.(type) {
+			case *Paragraph:
+				for _, run := range e.Runs {
+					b.WriteString(run.Text.Content)
+				}
+				b.WriteString("\n")
+			case *Table:
+				for _, row := range e.Rows {
+					for _, cell := range row.Cells {
+						for _, para := range cell.Paragraphs {
+							for _, run := range para.Runs {
+								b.WriteString(run.Text.Content)
+							}
+							b.WriteString("\n")
+						}
+					}
+				}
+			}
+		}
+		return b.String()
+	}
+
+	t.Run("condition true keeps content and removes markers", func(t *testing.T) {
+		templateDoc := buildTemplateDoc()
+		_, err := engine.LoadTemplateFromDocument("section_true_doc", templateDoc)
+		if err != nil {
+			t.Fatalf("failed to load template document: %v", err)
+		}
+
+		data := NewTemplateData()
+		data.SetCondition("is_multiphase", true)
+		data.SetVariable("phaseTitle", "Phase A")
+		data.SetVariable("phaseItem", "Item 1")
+
+		rendered, err := engine.RenderTemplateToDocument("section_true_doc", data)
+		if err != nil {
+			t.Fatalf("failed to render template document: %v", err)
+		}
+
+		text := collectRenderedText(rendered)
+		if strings.Contains(text, "{{#section") || strings.Contains(text, "{{/section") {
+			t.Fatalf("section markers should be removed, got: %s", text)
+		}
+		if !strings.Contains(text, "Before section") || !strings.Contains(text, "After section") {
+			t.Fatalf("surrounding content should remain, got: %s", text)
+		}
+		if !strings.Contains(text, "Inside section: Phase A") {
+			t.Fatalf("section paragraph should remain when enabled, got: %s", text)
+		}
+		if !strings.Contains(text, "Item 1") {
+			t.Fatalf("section table content should remain when enabled, got: %s", text)
+		}
+		if len(rendered.Body.GetTables()) != 1 {
+			t.Fatalf("expected table to remain when enabled, got %d", len(rendered.Body.GetTables()))
+		}
+	})
+
+	t.Run("condition false removes entire section block", func(t *testing.T) {
+		templateDoc := buildTemplateDoc()
+		_, err := engine.LoadTemplateFromDocument("section_false_doc", templateDoc)
+		if err != nil {
+			t.Fatalf("failed to load template document: %v", err)
+		}
+
+		data := NewTemplateData()
+		data.SetCondition("is_multiphase", false)
+		data.SetVariable("phaseTitle", "Phase A")
+		data.SetVariable("phaseItem", "Item 1")
+
+		rendered, err := engine.RenderTemplateToDocument("section_false_doc", data)
+		if err != nil {
+			t.Fatalf("failed to render template document: %v", err)
+		}
+
+		text := collectRenderedText(rendered)
+		if strings.Contains(text, "Inside section:") || strings.Contains(text, "Item 1") {
+			t.Fatalf("section content should be removed when disabled, got: %s", text)
+		}
+		if strings.Contains(text, "{{#section") || strings.Contains(text, "{{/section") {
+			t.Fatalf("section markers should be removed, got: %s", text)
+		}
+		if len(rendered.Body.GetTables()) != 0 {
+			t.Fatalf("expected table removed when disabled, got %d", len(rendered.Body.GetTables()))
+		}
+	})
+
+	t.Run("mismatched named end tag returns error", func(t *testing.T) {
+		doc := New()
+		doc.AddParagraph("{{#section outer}}")
+		doc.AddParagraph("content")
+		doc.AddParagraph("{{/section inner}}")
+
+		_, err := engine.LoadTemplateFromDocument("section_mismatch_doc", doc)
+		if err != nil {
+			t.Fatalf("failed to load template document: %v", err)
+		}
+
+		data := NewTemplateData()
+		data.SetCondition("outer", true)
+
+		_, err = engine.RenderTemplateToDocument("section_mismatch_doc", data)
+		if err == nil {
+			t.Fatal("expected render error for mismatched section end tag")
+		}
+		if !strings.Contains(err.Error(), "does not match open section") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+
 // createTestImageData 创建测试用的图片数据
 func createTestImageData() []byte {
 	// 创建一个最小的PNG图片数据用于测试
