@@ -1075,13 +1075,44 @@ func (te *TemplateEngine) cloneParagraph(source *Paragraph) *Paragraph {
 	newPara := &Paragraph{
 		Properties: te.cloneParagraphProperties(source.Properties),
 		Runs:       make([]Run, len(source.Runs)),
+		Hyperlinks: make([]Hyperlink, len(source.Hyperlinks)),
 	}
 
 	for i, run := range source.Runs {
 		newPara.Runs[i] = te.cloneRun(&run)
 	}
+	for i, hyperlink := range source.Hyperlinks {
+		newPara.Hyperlinks[i] = te.cloneHyperlink(&hyperlink)
+	}
+	if len(source.Children) > 0 {
+		newPara.Children = make([]interface{}, 0, len(source.Children))
+		for _, child := range source.Children {
+			switch v := child.(type) {
+			case Run:
+				newPara.Children = append(newPara.Children, te.cloneRun(&v))
+			case Hyperlink:
+				newPara.Children = append(newPara.Children, te.cloneHyperlink(&v))
+			}
+		}
+	}
 
 	return newPara
+}
+
+func (te *TemplateEngine) cloneHyperlink(source *Hyperlink) Hyperlink {
+	if source == nil {
+		return Hyperlink{}
+	}
+
+	cloned := Hyperlink{
+		Anchor: source.Anchor,
+		ID:     source.ID,
+		Runs:   make([]Run, len(source.Runs)),
+	}
+	for i, run := range source.Runs {
+		cloned.Runs[i] = te.cloneRun(&run)
+	}
+	return cloned
 }
 
 // cloneParagraphProperties 深度复制段落属性
@@ -2268,8 +2299,26 @@ func (te *TemplateEngine) getParagraphText(para *Paragraph) string {
 		return ""
 	}
 	var builder strings.Builder
-	for _, run := range para.Runs {
-		builder.WriteString(run.Text.Content)
+	if len(para.Children) > 0 {
+		for _, child := range para.Children {
+			switch v := child.(type) {
+			case Run:
+				builder.WriteString(v.Text.Content)
+			case Hyperlink:
+				for _, run := range v.Runs {
+					builder.WriteString(run.Text.Content)
+				}
+			}
+		}
+	} else {
+		for _, run := range para.Runs {
+			builder.WriteString(run.Text.Content)
+		}
+		for _, hyperlink := range para.Hyperlinks {
+			for _, run := range hyperlink.Runs {
+				builder.WriteString(run.Text.Content)
+			}
+		}
 	}
 	return builder.String()
 }
