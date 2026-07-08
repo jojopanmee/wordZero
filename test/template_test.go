@@ -5,11 +5,7 @@ import (
 	"os"
 	"testing"
 
-<<<<<<< HEAD
-	"github.com/zerx-lab/wordZero/pkg/document"
-=======
 	"github.com/jojopanmee/wordZero/pkg/document"
->>>>>>> 998ce8d (chore: rebrand module path to github.com/jojopanmee/wordZero)
 )
 
 // TestTemplateIntegration 模板功能集成测试

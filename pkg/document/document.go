@@ -100,6 +100,52 @@ type Paragraph struct {
 	XMLName    xml.Name             `xml:"w:p"`
 	Properties *ParagraphProperties `xml:"w:pPr,omitempty"`
 	Runs       []Run                `xml:"w:r"`
+	Hyperlinks []Hyperlink          `xml:"w:hyperlink,omitempty"`
+	Children   []interface{}        `xml:"-"`
+}
+
+// MarshalXML writes paragraph children explicitly so non-run elements such as
+// hyperlinks can be emitted while preserving the existing Runs API.
+func (p *Paragraph) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	start.Name = xml.Name{Local: "w:p"}
+	if err := e.EncodeToken(start); err != nil {
+		return err
+	}
+
+	if p.Properties != nil {
+		if err := e.EncodeElement(p.Properties, xml.StartElement{Name: xml.Name{Local: "w:pPr"}}); err != nil {
+			return err
+		}
+	}
+
+	if len(p.Children) > 0 {
+		for _, child := range p.Children {
+			switch v := child.(type) {
+			case Run:
+				if err := e.EncodeElement(v, xml.StartElement{Name: xml.Name{Local: "w:r"}}); err != nil {
+					return err
+				}
+			case Hyperlink:
+				if err := e.EncodeElement(v, xml.StartElement{Name: xml.Name{Local: "w:hyperlink"}}); err != nil {
+					return err
+				}
+			}
+		}
+	} else {
+		for _, run := range p.Runs {
+			if err := e.EncodeElement(run, xml.StartElement{Name: xml.Name{Local: "w:r"}}); err != nil {
+				return err
+			}
+		}
+
+		for _, hyperlink := range p.Hyperlinks {
+			if err := e.EncodeElement(hyperlink, xml.StartElement{Name: xml.Name{Local: "w:hyperlink"}}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return e.EncodeToken(xml.EndElement{Name: start.Name})
 }
 
 // ParagraphProperties 段落属性
@@ -2161,6 +2207,16 @@ func (d *Document) parseParagraph(decoder *xml.Decoder, startElement xml.StartEl
 				}
 				if run != nil {
 					paragraph.Runs = append(paragraph.Runs, *run)
+					paragraph.Children = append(paragraph.Children, *run)
+				}
+			case "hyperlink":
+				hyperlink, err := d.parseHyperlink(decoder, t)
+				if err != nil {
+					return nil, err
+				}
+				if hyperlink != nil {
+					paragraph.Hyperlinks = append(paragraph.Hyperlinks, *hyperlink)
+					paragraph.Children = append(paragraph.Children, *hyperlink)
 				}
 			default:
 				// 跳过其他元素
@@ -2170,7 +2226,47 @@ func (d *Document) parseParagraph(decoder *xml.Decoder, startElement xml.StartEl
 			}
 		case xml.EndElement:
 			if t.Name.Local == "p" {
+				if len(paragraph.Hyperlinks) == 0 {
+					paragraph.Children = nil
+				}
 				return paragraph, nil
+			}
+		}
+	}
+}
+
+func (d *Document) parseHyperlink(decoder *xml.Decoder, startElement xml.StartElement) (*Hyperlink, error) {
+	hyperlink := &Hyperlink{
+		Anchor: getAttributeValue(startElement.Attr, "anchor"),
+		ID:     getAttributeValue(startElement.Attr, "id"),
+		Runs:   make([]Run, 0),
+	}
+
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, WrapError("parse_hyperlink", err)
+		}
+
+		switch t := token.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "r":
+				run, err := d.parseRun(decoder, t)
+				if err != nil {
+					return nil, err
+				}
+				if run != nil {
+					hyperlink.Runs = append(hyperlink.Runs, *run)
+				}
+			default:
+				if err := d.skipElement(decoder, t.Name.Local); err != nil {
+					return nil, err
+				}
+			}
+		case xml.EndElement:
+			if t.Name.Local == "hyperlink" {
+				return hyperlink, nil
 			}
 		}
 	}
