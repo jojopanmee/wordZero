@@ -129,6 +129,53 @@ func TestParseParagraphPreservesHyperlinkOrder(t *testing.T) {
 	}
 }
 
+func TestCloneParagraphPreservesHyperlinkText(t *testing.T) {
+	para := &Paragraph{
+		Runs: []Run{
+			{Text: Text{Content: "before "}},
+			{Text: Text{Content: " after"}},
+		},
+		Hyperlinks: []Hyperlink{
+			{
+				ID:   "rId9",
+				Runs: []Run{{Text: Text{Content: "link"}}},
+			},
+		},
+		Children: []interface{}{
+			Run{Text: Text{Content: "before "}},
+			Hyperlink{
+				ID:   "rId9",
+				Runs: []Run{{Text: Text{Content: "link"}}},
+			},
+			Run{Text: Text{Content: " after"}},
+		},
+	}
+
+	engine := NewTemplateEngine()
+	cloned := engine.cloneParagraph(para)
+	if engine.getParagraphText(cloned) != "before link after" {
+		t.Fatalf("expected cloned paragraph text to include hyperlink, got %q", engine.getParagraphText(cloned))
+	}
+	if engine.elementIsEmpty(cloned) {
+		t.Fatal("expected hyperlink text to keep cloned paragraph non-empty")
+	}
+
+	data, err := xml.Marshal(cloned)
+	if err != nil {
+		t.Fatalf("marshal paragraph: %v", err)
+	}
+	output := string(data)
+	before := strings.Index(output, "before ")
+	link := strings.Index(output, "<w:hyperlink r:id=\"rId9\"")
+	after := strings.Index(output, " after")
+	if before == -1 || link == -1 || after == -1 {
+		t.Fatalf("expected cloned run/hyperlink/run content, got %s", output)
+	}
+	if !(before < link && link < after) {
+		t.Fatalf("expected cloned hyperlink order to be preserved, got %s", output)
+	}
+}
+
 func readZipEntryForTest(t *testing.T, filename, entryName string) string {
 	t.Helper()
 
