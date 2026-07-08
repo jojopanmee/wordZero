@@ -36,6 +36,7 @@ type TOCField struct {
 type Hyperlink struct {
 	XMLName xml.Name `xml:"w:hyperlink"`
 	Anchor  string   `xml:"w:anchor,attr,omitempty"`
+	ID      string   `xml:"r:id,attr,omitempty"`
 	Runs    []Run    `xml:"w:r"`
 }
 
@@ -346,6 +347,11 @@ func (d *Document) extractParagraphText(paragraph *Paragraph) string {
 	for _, run := range paragraph.Runs {
 		text.WriteString(run.Text.Content)
 	}
+	for _, hyperlink := range paragraph.Hyperlinks {
+		for _, run := range hyperlink.Runs {
+			text.WriteString(run.Text.Content)
+		}
+	}
 	return text.String()
 }
 
@@ -401,22 +407,18 @@ func (d *Document) addTOCEntry(entry TOCEntry, config *TOCConfig) error {
 	}
 
 	if config.UseHyperlink {
-		// 创建超链接
-		hyperlink := &Hyperlink{
+		hyperlink := Hyperlink{
 			Anchor: entry.BookmarkID,
 		}
 
-		// 标题文本
 		titleRun := Run{
 			Properties: &RunProperties{},
 			Text:       Text{Content: entry.Text},
 		}
 		hyperlink.Runs = append(hyperlink.Runs, titleRun)
 
-		// 如果显示页码，添加引导线和页码
 		if config.ShowPageNum {
 			if config.DotLeader {
-				// 添加点状引导线
 				leaderRun := Run{
 					Properties: &RunProperties{},
 					Text:       Text{Content: strings.Repeat(".", 20)}, // 简化处理
@@ -424,7 +426,6 @@ func (d *Document) addTOCEntry(entry TOCEntry, config *TOCConfig) error {
 				hyperlink.Runs = append(hyperlink.Runs, leaderRun)
 			}
 
-			// 添加页码
 			pageRun := Run{
 				Properties: &RunProperties{},
 				Text:       Text{Content: fmt.Sprintf("%d", entry.PageNum)},
@@ -432,22 +433,7 @@ func (d *Document) addTOCEntry(entry TOCEntry, config *TOCConfig) error {
 			hyperlink.Runs = append(hyperlink.Runs, pageRun)
 		}
 
-		// 将超链接添加到段落中
-		// 这里需要特殊处理，因为Hyperlink不是标准的Run
-		// 简化处理，直接作为文本添加
-		hyperlinkRun := Run{
-			Properties: &RunProperties{},
-			Text:       Text{Content: entry.Text},
-		}
-		entryPara.Runs = append(entryPara.Runs, hyperlinkRun)
-
-		if config.ShowPageNum {
-			pageRun := Run{
-				Properties: &RunProperties{},
-				Text:       Text{Content: fmt.Sprintf("\t%d", entry.PageNum)},
-			}
-			entryPara.Runs = append(entryPara.Runs, pageRun)
-		}
+		entryPara.Hyperlinks = append(entryPara.Hyperlinks, hyperlink)
 	} else {
 		// 不使用超链接的简单文本
 		titleRun := Run{
@@ -798,85 +784,39 @@ func (d *Document) createTOCEntryWithFields(entry TOCEntry, config *TOCConfig) *
 		Runs: []Run{},
 	}
 
-	// 为每个条目生成唯一的书签ID
 	anchor := fmt.Sprintf("_Toc%d", generateUniqueID(entry.Text))
+	if config.UseHyperlink {
+		hyperlink := Hyperlink{
+			Anchor: anchor,
+			Runs: []Run{
+				{
+					Properties: &RunProperties{
+						Color:     &Color{Val: "2F5496"},
+						Underline: &Underline{Val: "single"},
+					},
+					Text: Text{Content: entry.Text},
+				},
+				{
+					Text: Text{Content: "\t"},
+				},
+				{
+					Properties: &RunProperties{
+						Color:     &Color{Val: "2F5496"},
+						Underline: &Underline{Val: "single"},
+					},
+					Text: Text{Content: fmt.Sprintf("%d", entry.PageNum)},
+				},
+			},
+		}
+		para.Hyperlinks = append(para.Hyperlinks, hyperlink)
+		return para
+	}
 
-	// 创建超链接域开始
-	para.Runs = append(para.Runs, Run{
-		Properties: &RunProperties{
-			Color: &Color{Val: "2F5496"},
-		},
-		FieldChar: &FieldChar{
-			FieldCharType: "begin",
-		},
-	})
-
-	// 添加超链接指令
-	para.Runs = append(para.Runs, Run{
-		InstrText: &InstrText{
-			Space:   "preserve",
-			Content: fmt.Sprintf(" HYPERLINK \\l %s ", anchor),
-		},
-	})
-
-	// 超链接域分隔符
-	para.Runs = append(para.Runs, Run{
-		FieldChar: &FieldChar{
-			FieldCharType: "separate",
-		},
-	})
-
-	// 添加标题文本
-	para.Runs = append(para.Runs, Run{
-		Text: Text{Content: entry.Text},
-	})
-
-	// 添加制表符
-	para.Runs = append(para.Runs, Run{
-		Text: Text{Content: "\t"},
-	})
-
-	// 添加页码引用域
-	para.Runs = append(para.Runs, Run{
-		FieldChar: &FieldChar{
-			FieldCharType: "begin",
-		},
-	})
-
-	para.Runs = append(para.Runs, Run{
-		InstrText: &InstrText{
-			Space:   "preserve",
-			Content: fmt.Sprintf(" PAGEREF %s \\h ", anchor),
-		},
-	})
-
-	para.Runs = append(para.Runs, Run{
-		FieldChar: &FieldChar{
-			FieldCharType: "separate",
-		},
-	})
-
-	// 页码文本
-	para.Runs = append(para.Runs, Run{
-		Text: Text{Content: fmt.Sprintf("%d", entry.PageNum)},
-	})
-
-	// 页码域结束
-	para.Runs = append(para.Runs, Run{
-		FieldChar: &FieldChar{
-			FieldCharType: "end",
-		},
-	})
-
-	// 超链接域结束
-	para.Runs = append(para.Runs, Run{
-		Properties: &RunProperties{
-			Color: &Color{Val: "2F5496"},
-		},
-		FieldChar: &FieldChar{
-			FieldCharType: "end",
-		},
-	})
+	para.Runs = append(para.Runs,
+		Run{Text: Text{Content: entry.Text}},
+		Run{Text: Text{Content: "\t"}},
+		Run{Text: Text{Content: fmt.Sprintf("%d", entry.PageNum)}},
+	)
 
 	return para
 }

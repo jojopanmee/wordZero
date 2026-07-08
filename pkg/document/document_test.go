@@ -1,7 +1,11 @@
 package document
 
 import (
+	"archive/zip"
+	"encoding/xml"
+	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jojopanmee/wordZero/pkg/style"
@@ -55,6 +59,104 @@ func TestNewDocument(t *testing.T) {
 	if len(styles) == 0 {
 		t.Error("Style manager should have predefined styles")
 	}
+}
+
+func TestAutoGenerateTOCUsesRealHyperlinks(t *testing.T) {
+	doc := New()
+	doc.AddHeadingParagraph("Introduction", 1)
+	doc.AddParagraph("Body")
+	doc.AddHeadingParagraph("Details", 2)
+
+	if err := doc.AutoGenerateTOC(DefaultTOCConfig()); err != nil {
+		t.Fatalf("AutoGenerateTOC failed: %v", err)
+	}
+
+	filename := "test_toc_hyperlinks.docx"
+	defer os.Remove(filename)
+	if err := doc.Save(filename); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	documentXML := readZipEntryForTest(t, filename, "word/document.xml")
+	if !strings.Contains(documentXML, "<w:hyperlink w:anchor=\"_Toc") {
+		t.Fatalf("expected TOC entries to use real w:hyperlink anchors, document.xml:\n%s", documentXML)
+	}
+	if strings.Contains(documentXML, " HYPERLINK \\l _Toc") {
+		t.Fatalf("expected TOC entries not to use field-code hyperlink runs, document.xml:\n%s", documentXML)
+	}
+}
+
+func TestParseParagraphPreservesHyperlinkOrder(t *testing.T) {
+	input := `<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:r><w:t>before </w:t></w:r><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink><w:r><w:t> after</w:t></w:r></w:p>`
+	decoder := xml.NewDecoder(strings.NewReader(input))
+	token, err := decoder.Token()
+	if err != nil {
+		t.Fatalf("read start token: %v", err)
+	}
+	start, ok := token.(xml.StartElement)
+	if !ok {
+		t.Fatalf("expected start element, got %T", token)
+	}
+
+	doc := New()
+	paragraph, err := doc.parseParagraph(decoder, start)
+	if err != nil {
+		t.Fatalf("parse paragraph: %v", err)
+	}
+	if len(paragraph.Runs) != 2 {
+		t.Fatalf("expected 2 runs outside hyperlink, got %d", len(paragraph.Runs))
+	}
+	if len(paragraph.Hyperlinks) != 1 {
+		t.Fatalf("expected 1 hyperlink, got %d", len(paragraph.Hyperlinks))
+	}
+	if paragraph.Hyperlinks[0].ID != "rId9" {
+		t.Fatalf("expected hyperlink ID rId9, got %q", paragraph.Hyperlinks[0].ID)
+	}
+
+	data, err := xml.Marshal(paragraph)
+	if err != nil {
+		t.Fatalf("marshal paragraph: %v", err)
+	}
+	output := string(data)
+	before := strings.Index(output, "before ")
+	link := strings.Index(output, "<w:hyperlink r:id=\"rId9\"")
+	after := strings.Index(output, " after")
+	if before == -1 || link == -1 || after == -1 {
+		t.Fatalf("expected run/hyperlink/run content, got %s", output)
+	}
+	if !(before < link && link < after) {
+		t.Fatalf("expected hyperlink order to be preserved, got %s", output)
+	}
+}
+
+func readZipEntryForTest(t *testing.T, filename, entryName string) string {
+	t.Helper()
+
+	reader, err := zip.OpenReader(filename)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer reader.Close()
+
+	for _, file := range reader.File {
+		if file.Name != entryName {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %s: %v", entryName, err)
+		}
+		defer rc.Close()
+
+		data, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read zip entry %s: %v", entryName, err)
+		}
+		return string(data)
+	}
+
+	t.Fatalf("zip entry %s not found", entryName)
+	return ""
 }
 
 // TestAddParagraph 测试添加普通段落
